@@ -1,6 +1,79 @@
 #include "PluginEditor.h"
 
+#include <algorithm>
 #include <cmath>
+
+namespace
+{
+    juce::String sanitizeMidiFileName(const juce::String& rawName)
+    {
+        juce::String cleaned;
+        for (int i = 0; i < rawName.length(); ++i)
+        {
+            const juce::juce_wchar c = rawName[i];
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9') || c == '-' || c == '_')
+            {
+                cleaned += c;
+            }
+            else if (c == '#')
+            {
+                cleaned += "sharp";
+            }
+            else if (c == '/')
+            {
+                cleaned += "_over_";
+            }
+            else if (c == ' ')
+            {
+                cleaned += "_";
+            }
+        }
+
+        return cleaned.isNotEmpty() ? cleaned : juce::String("Balaustra_Chord");
+    }
+
+    bool writeSelectedNotesMidiFile(const juce::File& targetFile, const std::set<int>& midiNotes)
+    {
+        if (midiNotes.empty())
+            return false;
+
+        constexpr int kTicksPerQuarter = 960;
+        constexpr double kChordLengthTicks = 4.0 * static_cast<double>(kTicksPerQuarter); // 1 bar (4 beats)
+
+        juce::MidiMessageSequence seq;
+        for (int midiNote : midiNotes)
+        {
+            const int clamped = std::clamp(midiNote, 0, 127);
+            seq.addEvent(juce::MidiMessage::noteOn(1, clamped, static_cast<juce::uint8>(100)), 0.0);
+            seq.addEvent(juce::MidiMessage::noteOff(1, clamped, static_cast<juce::uint8>(0)), kChordLengthTicks);
+        }
+
+        seq.addEvent(juce::MidiMessage::endOfTrack(), kChordLengthTicks);
+        seq.sort();
+        seq.updateMatchedPairs();
+
+        juce::MidiFile midiFile;
+        midiFile.setTicksPerQuarterNote(kTicksPerQuarter);
+        midiFile.addTrack(seq);
+
+        if (targetFile.getParentDirectory() != juce::File())
+            targetFile.getParentDirectory().createDirectory();
+
+        if (targetFile.existsAsFile())
+            targetFile.deleteFile();
+
+        juce::FileOutputStream stream(targetFile);
+        if (!stream.openedOk())
+            return false;
+
+        if (!midiFile.writeTo(stream))
+            return false;
+
+        stream.flush();
+        return true;
+    }
+} // namespace
 
 NoteSpectroAudioProcessorEditor::NoteSpectroAudioProcessorEditor(NoteSpectroAudioProcessor& p)
         : AudioProcessorEditor(&p), audioProcessor(p)
@@ -98,7 +171,13 @@ NoteSpectroAudioProcessorEditor::NoteSpectroAudioProcessorEditor(NoteSpectroAudi
     updateListenButtonAppearance();
     addAndMakeVisible(listenButton);
 
-    // Clear selected chord notes button
+    // Drag / Save MIDI button (fixed slot inside CHORD bar)
+    midiExportButton.setTooltip("Drag onto a DAW MIDI track, or click to save a .mid file");
+    midiExportButton.onPrepareDragFile = [this] { return buildTempMidiFileForDrag(); };
+    midiExportButton.onClickSaveFile = [this] { launchSaveMidiDialog(); };
+    addChildComponent(midiExportButton);
+
+    // Clear button (fixed slot inside CHORD bar)
     clearChordButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2c313c));
     clearChordButton.setTooltip("Clear all selected rows (or right-click on spectrogram)");
     clearChordButton.onClick = [this] { spectrogramView.clearPinnedNotes(); };
@@ -114,16 +193,15 @@ NoteSpectroAudioProcessorEditor::NoteSpectroAudioProcessorEditor(NoteSpectroAudi
     spectrogramView.setChordSelectionCallback([this](const ChordIdentification& chord,
                                                      const std::set<int>& notes)
                                               {
+                                                  selectedMidiNotes = notes;
                                                   audioProcessor.setPinnedNotes(notes);
-
-                                                  const bool wasVisible = chordInfo.hasSelection();
                                                   chordInfo = chord;
-                                                  const bool isVisibleNow = chordInfo.hasSelection();
 
-                                                  if (wasVisible != isVisibleNow && getWidth() > 0 && getHeight() > 0)
-                                                      resized();
+                                                  const bool hasSel = chordInfo.hasSelection();
+                                                  midiExportButton.setVisible(hasSel);
+                                                  clearChordButton.setVisible(hasSel);
 
-                                                  repaint();
+                                                  repaint(chordBarArea);
                                               });
 
     spectrogramView.setViewportCallback([this](bool hasCustom,
@@ -137,7 +215,6 @@ NoteSpectroAudioProcessorEditor::NoteSpectroAudioProcessorEditor(NoteSpectroAudi
 
     addAndMakeVisible(spectrogramView);
 
-    // Ripristina CQT, righe selezionate, accordo e zoom prima di impostare le dimensioni
     refreshFromProcessor();
 
     setResizable(true, true);
@@ -170,6 +247,55 @@ void NoteSpectroAudioProcessorEditor::updateFundamentalsButtonAppearance()
 {
     const bool enabled = fundamentalsButton.getToggleState();
     fundamentalsButton.setButtonText(enabled ? "Fundamentals: ON" : "Fundamentals: OFF");
+}
+
+juce::File NoteSpectroAudioProcessorEditor::buildTempMidiFileForDrag() const
+{
+    if (selectedMidiNotes.empty())
+        return {};
+
+    const juce::String baseName = sanitizeMidiFileName(
+            chordInfo.primaryName.isNotEmpty() ? chordInfo.primaryName : juce::String("Balaustra_Chord"));
+
+    const juce::File tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("Balaustra_MIDI");
+    tempDir.createDirectory();
+
+    const juce::File outFile = tempDir.getChildFile(baseName + ".mid");
+    if (!writeSelectedNotesMidiFile(outFile, selectedMidiNotes))
+        return {};
+
+    return outFile;
+}
+
+void NoteSpectroAudioProcessorEditor::launchSaveMidiDialog()
+{
+    if (selectedMidiNotes.empty())
+        return;
+
+    const auto notesCopy = selectedMidiNotes;
+    const juce::String baseName = sanitizeMidiFileName(
+            chordInfo.primaryName.isNotEmpty() ? chordInfo.primaryName : juce::String("Balaustra_Chord"));
+
+    const juce::File defaultFile = juce::File::getSpecialLocation(juce::File::userDesktopDirectory)
+            .getChildFile(baseName + ".mid");
+
+    fileChooser = std::make_unique<juce::FileChooser>("Export Chord MIDI", defaultFile, "*.mid");
+    const int flags = juce::FileBrowserComponent::saveMode
+                      | juce::FileBrowserComponent::canSelectFiles
+                      | juce::FileBrowserComponent::warnAboutOverwriting;
+
+    fileChooser->launchAsync(flags, [notesCopy](const juce::FileChooser& fc)
+    {
+        juce::File target = fc.getResult();
+        if (target == juce::File())
+            return;
+
+        if (!target.hasFileExtension(".mid"))
+            target = target.withFileExtension(".mid");
+
+        writeSelectedNotesMidiFile(target, notesCopy);
+    });
 }
 
 void NoteSpectroAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster*)
@@ -233,6 +359,7 @@ void NoteSpectroAudioProcessorEditor::refreshFromProcessor()
 {
     displayedCqt = audioProcessor.getLatestCqt();
     const auto state = audioProcessor.getUiState();
+    selectedMidiNotes = state.pinnedNotes;
 
     rangeSlider.setValue(static_cast<double>(state.dynamicRangeDb), juce::dontSendNotification);
     contrastSlider.setValue(static_cast<double>(state.contrastGamma), juce::dontSendNotification);
@@ -259,12 +386,10 @@ void NoteSpectroAudioProcessorEditor::refreshFromProcessor()
                                    state.viewMinTime,
                                    state.viewMaxTime);
 
-    const bool wasVisible = chordInfo.hasSelection();
     chordInfo = spectrogramView.getCurrentChordInfo();
-    const bool isVisibleNow = chordInfo.hasSelection();
-
-    if (wasVisible != isVisibleNow && getWidth() > 0 && getHeight() > 0)
-        resized();
+    const bool hasSel = chordInfo.hasSelection();
+    midiExportButton.setVisible(hasSel);
+    clearChordButton.setVisible(hasSel);
 
     updatePlayheadFromProcessor();
     repaint();
@@ -299,19 +424,13 @@ void NoteSpectroAudioProcessorEditor::resized()
     bottomBarArea = bounds.removeFromBottom(24);
     bounds.removeFromBottom(6);
 
-    if (chordInfo.hasSelection())
-    {
-        chordBarArea = bounds.removeFromBottom(32);
-        auto innerChord = chordBarArea.reduced(6, 4);
-        clearChordButton.setVisible(true);
-        clearChordButton.setBounds(innerChord.removeFromRight(60));
-        bounds.removeFromBottom(6);
-    }
-    else
-    {
-        chordBarArea = {};
-        clearChordButton.setVisible(false);
-    }
+    // Barra CHORD sempre riservata con altezza fissa -> zero resize dello spettrogramma
+    chordBarArea = bounds.removeFromBottom(32);
+    auto innerChord = chordBarArea.reduced(6, 4);
+    clearChordButton.setBounds(innerChord.removeFromRight(58));
+    innerChord.removeFromRight(6);
+    midiExportButton.setBounds(innerChord.removeFromRight(118));
+    bounds.removeFromBottom(6);
 
     spectrogramView.setBounds(bounds);
 }
@@ -320,7 +439,7 @@ void NoteSpectroAudioProcessorEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff14161a));
 
-    // --- Top bar: Status LED + analysis info ---
+    // --- Top bar: Status LED + analysis info + @bucaaa tag ---
     const bool recording = audioProcessor.isRecording();
     const bool analyzing = audioProcessor.isAnalyzing();
     const bool listening = audioProcessor.isListenEnabled();
@@ -388,8 +507,8 @@ void NoteSpectroAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(tagText, tagArea, juce::Justification::centredLeft, false);
     }
 
-    // --- Selected Chord Bar ---
-    if (chordInfo.hasSelection() && !chordBarArea.isEmpty())
+    // --- Fixed Chord Bar (sempre visibile, zero resize dello spettrogramma) ---
+    if (chordInfo.hasSelection())
     {
         g.setColour(juce::Colour(0xff182320));
         g.fillRoundedRectangle(chordBarArea.toFloat(), 5.0f);
@@ -397,7 +516,7 @@ void NoteSpectroAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawRoundedRectangle(chordBarArea.toFloat(), 5.0f, 1.0f);
 
         auto content = chordBarArea.reduced(10, 0);
-        content.removeFromRight(68);
+        content.removeFromRight(192);
 
         g.setColour(juce::Colour(0xff00e676).withAlpha(0.85f));
         g.setFont(juce::FontOptions(11.5f));
@@ -432,8 +551,23 @@ void NoteSpectroAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText(voicesText, content.withTrimmedLeft(8),
                    juce::Justification::centredRight, true);
     }
+    else
+    {
+        g.setColour(juce::Colour(0xff1a1d24));
+        g.fillRoundedRectangle(chordBarArea.toFloat(), 5.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.08f));
+        g.drawRoundedRectangle(chordBarArea.toFloat(), 5.0f, 1.0f);
 
+        auto content = chordBarArea.reduced(10, 0);
+        g.setColour(juce::Colours::white.withAlpha(0.32f));
+        g.setFont(juce::FontOptions(11.5f));
+        g.drawText("CHORD", content.removeFromLeft(54), juce::Justification::centredLeft, false);
 
+        g.setColour(juce::Colours::white.withAlpha(0.42f));
+        g.setFont(juce::FontOptions(12.0f));
+        g.drawText("Click notes on the grid or keyboard to detect a chord and export MIDI",
+                   content, juce::Justification::centredLeft, true);
+    }
 
     // --- Bottom bar: Live note inspector + frame peaks/fundamentals ---
     g.setColour(juce::Colour(0xff1a1d24));

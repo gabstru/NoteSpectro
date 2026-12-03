@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Uninstall Balaustra</title>
+    <title>Uninstall Balaustra 0.2.0</title>
     <options customize="never" require-scripts="false"/>
     <domains enable_localSystem="true"/>
     <choices-outline>
@@ -9,5 +9,5 @@
     <choice id="default" title="Uninstall Balaustra">
         <pkg-ref id="com.Bucaaa.NoteSpectro.uninstall.pkg"/>
     </choice>
-    <pkg-ref id="com.Bucaaa.NoteSpectro.uninstall.pkg" version="0.1.0" auth="root">Uninstall_Balaustra_core.pkg</pkg-ref>
+    <pkg-ref id="com.Bucaaa.NoteSpectro.uninstall.pkg" version="0.2.0" auth="root">Uninstall_Balaustra_core.pkg</pkg-ref>
 </installer-gui-script>

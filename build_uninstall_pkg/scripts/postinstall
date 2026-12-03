@@ -2,22 +2,17 @@
 PLUGIN_NAME="Balaustra"
 BUNDLE_ID="com.Bucaaa.NoteSpectro"
 
-# Rimuove AU e VST3 dalla cartella di sistema
 rm -rf "/Library/Audio/Plug-Ins/Components/${PLUGIN_NAME}.component"
 rm -rf "/Library/Audio/Plug-Ins/VST3/${PLUGIN_NAME}.vst3"
 
-# Rimuove eventuali copie installate nella cartella utente
 CONSOLE_USER=$(stat -f "%Su" /dev/console 2>/dev/null || true)
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ -d "/Users/${CONSOLE_USER}" ]; then
     rm -rf "/Users/${CONSOLE_USER}/Library/Audio/Plug-Ins/Components/${PLUGIN_NAME}.component"
     rm -rf "/Users/${CONSOLE_USER}/Library/Audio/Plug-Ins/VST3/${PLUGIN_NAME}.vst3"
 fi
 
-# Cancella le ricevute dei pacchetti dal database di macOS
 pkgutil --forget "${BUNDLE_ID}.au.pkg" 2>/dev/null || true
 pkgutil --forget "${BUNDLE_ID}.vst3.pkg" 2>/dev/null || true
 
-# Aggiorna la cache Audio Unit di macOS
 killall -9 AudioComponentRegistrar 2>/dev/null || true
-
 exit 0
