@@ -1,0 +1,5 @@
+#!/bin/bash
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/Balaustra.component" 2>/dev/null || true
+xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/Balaustra.vst3" 2>/dev/null || true
+killall -9 AudioComponentRegistrar 2>/dev/null || true
+exit 0

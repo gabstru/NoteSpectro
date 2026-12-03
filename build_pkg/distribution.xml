@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <pkg-ref id="com.Bucaaa.NoteSpectro.au.pkg"/>
+    <pkg-ref id="com.Bucaaa.NoteSpectro.vst3.pkg"/>
+    <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="com.Bucaaa.NoteSpectro.au.pkg"/>
+            <line choice="com.Bucaaa.NoteSpectro.vst3.pkg"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="com.Bucaaa.NoteSpectro.au.pkg" visible="false">
+        <pkg-ref id="com.Bucaaa.NoteSpectro.au.pkg"/>
+    </choice>
+    <pkg-ref id="com.Bucaaa.NoteSpectro.au.pkg" version="0.1.0" onConclusion="none">Balaustra_AU.pkg</pkg-ref>
+    <choice id="com.Bucaaa.NoteSpectro.vst3.pkg" visible="false">
+        <pkg-ref id="com.Bucaaa.NoteSpectro.vst3.pkg"/>
+    </choice>
+    <pkg-ref id="com.Bucaaa.NoteSpectro.vst3.pkg" version="0.1.0" onConclusion="none">Balaustra_VST3.pkg</pkg-ref>
+</installer-gui-script>
